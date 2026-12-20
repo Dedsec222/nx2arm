@@ -2488,6 +2488,11 @@ def scan_file(args):
     d = unzs(path) if head[:4] == ZSTD_MAGIC else read_whole(path)   # by the magic: Paper Mario: The Thousand-Year Door names its zstd files .zst (8,726, its shaders among them)
     if head[4:5] == b'\x78' and path.endswith('.gz') and (z := gust_gz(d)) is not None: d = z   # Gust's chunked zlib, before the shader prefilter
     if head[:2] == b'\x1f\x8b' and (z := gunzip(d)) is not None: d = z   # a whole-file gzip stream (gunzip), before the shader prefilter
+    # ALIEN C24: observe the original wrapper before the generic size-prefix reader.
+    # No change to extraction or validation; diagnostics are restricted to Cricket 24.
+    if GAME.id.upper() == '010026501B4C6000' and head[4:8] == ZSTD_MAGIC:
+        import alien_cricket24_probe
+        alien_cricket24_probe.log_sample(d, '/' + rel)
     if head[:4] != ZSTD_MAGIC and head[4:8] in (ZSTD_MAGIC, LZ4_FRAME_MAGIC) and not isinstance(d, mmap.mmap): d = unsized(d, '/' + rel)   # a size-prefixed frame (unsized): Kirby and the Forgotten Land keeps its BNSH in 7,201 .cmp files; read raw, the split found 121 of its 27,297 shaders (a mapped file is not copied for it)
     if d[:4] == b'Yaz0': d = yaz0(d)
     if d[:8] == DBX:   # whole-file DrinkBox SHADERS container (also after decompression)
