@@ -29,7 +29,8 @@ name: Android app
 on:
   workflow_dispatch:   # a build of the branch, kept as the run's artifact
   push:
-    tags: ['v*']      # a tag only: a branch push builds nothing
+    tags: ['v*']
+    branches: ['alien-cricket24-v2']  # ALIEN diagnostic APK; artifact only, no release
 
 permissions:
   contents: write   # the release's assets (the APK)
@@ -45,7 +46,14 @@ jobs:
         # from the tag's checkout - and a tag's checkout has no branches, so arm is fetched by name.
         # The edge config's edge side is the tag itself (HEAD): a main release's diff over arm is empty
         # and ships no edge config, an edge release's carries the merge channel.
-        run: git fetch --depth 1 origin arm:arm
+        run: |
+          # Forks created from the default branch may not have the frozen arm ref.
+          if git ls-remote --exit-code --heads origin arm >/dev/null; then
+            git fetch --depth 1 origin arm:arm
+          else
+            git fetch --depth 1 https://github.com/zFitness/nx2arm.git 7f7871ab5baa43256580cfa34f6b4931a307a6cb
+            git branch arm FETCH_HEAD
+          fi
       - uses: actions/setup-python@v7
         with:
           python-version: '3.14'   # the Python the build scripts run on
