@@ -73,3 +73,75 @@ def log_sample(data, label):
         print("[ALIEN-C24] " + label + " " + repr(describe(data)), flush=True)
     except Exception as exc:
         print("[ALIEN-C24] probe error: " + type(exc).__name__, flush=True)
+
+# Experimental reader: accept only structurally complete, bounded frames with
+# a prefix that agrees with actual compressed or decompressed length.
+MAX_DECODE = 32 * 1024 * 1024
+MAX_FRAMES = 64
+_recovered = 0
+
+def decode_wrapper(data, zstd):
+    if len(data) < 9 or len(data) > MAX_DECODE or data[4:8] != MAGIC:
+        return None
+    prefix = int.from_bytes(data[:4], "little")
+    pos = 4
+    pieces = []
+    total = 0
+    stored = 0
+    pending_prefix = None
+    mode = None
+    for _ in range(MAX_FRAMES):
+        info = frame_info(data, pos)
+        if info.get("status") != "structural-ok" or info.get("dictionary"):
+            return None
+        if (info.get("window") or 0) > MAX_DECODE or (info.get("content_size") or 0) > MAX_DECODE-total:
+            return None
+        end = info["end"]
+        try:
+            dec = zstd.ZstdDecompressor()
+            chunk = dec.decompress(data[pos:end], max_length=MAX_DECODE-total+1)
+            if not dec.eof or dec.unused_data or len(chunk) > MAX_DECODE-total:
+                return None
+        except Exception:
+            return None
+        if info.get("content_size") is not None and len(chunk) != info["content_size"]:
+            return None
+        frame_bytes = end-pos
+        valid_prefix = (len(chunk), frame_bytes, frame_bytes+4)
+        if pending_prefix is not None and pending_prefix not in valid_prefix:
+            return None
+        pieces.append(chunk)
+        total += len(chunk)
+        stored += frame_bytes
+        tail = len(data)-end
+        if tail == 0 or (tail <= 4096 and not any(data[end:])):
+            if mode == "prefixed":
+                return b"".join(pieces)
+            if prefix in (total, stored, stored+4):
+                return b"".join(pieces)
+            return None
+        if data[end:end+4] == MAGIC and mode != "prefixed":
+            mode = "continuous"
+            pos = end
+        elif data[end+4:end+8] == MAGIC and mode != "continuous":
+            if mode is None and prefix not in valid_prefix:
+                return None
+            mode = "prefixed"
+            pending_prefix = int.from_bytes(data[end:end+4], "little")
+            pos = end+4
+        else:
+            return None
+    return None
+
+def log_recovery(data, label):
+    global _recovered
+    if _recovered >= 12:
+        return
+    _recovered += 1
+    marks = [name for name, magic in (
+        ("BNSH", b"BNSH"+bytes(4)), ("BAHS", b"BAHS"),
+        ("GLSLC", bytes.fromhex("91688619")), ("CTL", bytes.fromhex("34127698")),
+        ("MSHD", b"MSHD"), ("SPIRV", bytes.fromhex("03022307"))
+    ) if magic in data]
+    print("[ALIEN-C24] decoded " + label + " bytes=" + str(len(data)) +
+          " candidate_markers=" + repr(marks), flush=True)
