@@ -1,0 +1,49 @@
+name: ALIEN Cricket 24 V3.6 materials
+on:
+  push:
+    branches: [alien-cricket24-v3-upstream]
+    paths:
+      - 'devtools/build_alien_cricket24_v36.py'
+      - '.github/workflows/alien-cricket24-v36.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  patch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.14'
+      - name: Fetch pinned source trees
+        run: |
+          git fetch --depth 1 https://github.com/zFitness/nx2arm.git 7f7871ab5baa43256580cfa34f6b4931a307a6cb
+          git fetch --depth 1 https://github.com/seedds/nxnative.git 14dcdf7a3b50b286e326798d9efb1eeecba651f9
+      - name: Generate and test V3.6
+        run: python devtools/build_alien_cricket24_v36.py
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ALIEN-Cricket24-V3.6-BC-CPU
+          path: dist/ALIEN-Cricket24-V3.6-BC-CPU.zip
+          if-no-files-found: error
+          retention-days: 14
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ALIEN-Cricket24-V3.6-Mip0
+          path: dist/ALIEN-Cricket24-V3.6-Mip0.zip
+          if-no-files-found: error
+          retention-days: 14
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ALIEN-Cricket24-V3.6-Descriptor
+          path: dist/ALIEN-Cricket24-V3.6-Descriptor.zip
+          if-no-files-found: error
+          retention-days: 14
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ALIEN-Cricket24-V3.6-Shader
+          path: dist/ALIEN-Cricket24-V3.6-Shader.zip
+          if-no-files-found: error
+          retention-days: 14
