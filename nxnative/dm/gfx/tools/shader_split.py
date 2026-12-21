@@ -1795,6 +1795,61 @@ def frame_size(f):
     at = 5 + (not single) + (0, 1, 2, 4)[fhd & 3]
     return int.from_bytes(f[at:at + width], 'little') + (256 if width == 2 else 0)
 
+# Cricket 24's length prefix counts the four-byte prefix itself, unlike HAL's.
+_C24_LIMIT = 128 * 1024 * 1024
+_C24_LOG_LIMIT = 16
+_c24_logged = 0
+
+def c24_recover(data, where):
+    import alien_cricket24_probe as probe
+    global _c24_logged
+    if len(data) > _C24_LIMIT:
+        return None
+    original = data
+    total_decoded = 0
+    for depth in range(3):
+        p = 0
+        frames = []
+        while p < len(data):
+            if len(frames) >= 4096 or p + 8 > len(data):
+                break
+            size = int.from_bytes(data[p:p+4], 'little')
+            if size < 8 or size > len(data)-p:
+                break
+            info = probe.frame_info(data, p+4)
+            if (info.get('status') != 'structural-ok' or info.get('end') != p+size
+                    or info.get('dictionary') or (info.get('window') or 0) > _C24_LIMIT):
+                break
+            remaining = _C24_LIMIT - total_decoded
+            if info.get('content_size') is not None and info['content_size'] > remaining:
+                break
+            try:
+                dec = zstd_mod().ZstdDecompressor()
+                out = dec.decompress(bytes(data[p+4:p+size]), max_length=remaining+1)
+                if len(out) > remaining or not dec.eof or dec.unused_data:
+                    break
+            except Exception as exc:
+                if _c24_logged < _C24_LOG_LIMIT:
+                    _c24_logged += 1
+                    print(f'[ALIEN-C24-V3] {where}: decode error at {p}: {type(exc).__name__}: {exc}', flush=True)
+                break
+            frames.append(out)
+            total_decoded += len(out)
+            p += size
+        if not frames or p != len(data):
+            if depth == 0:
+                return None
+            break
+        data = b''.join(frames)
+        if _c24_logged < _C24_LOG_LIMIT:
+            _c24_logged += 1
+            markers = [m.hex() for m in (b'BNSH', b'BAHS', b'MSHD', b'SARC', b'UnityFS', b'NVN', b'\x91\x68\x86\x19') if m in data]
+            print(f'[ALIEN-C24-V3] {where}: depth={depth} frames={len(frames)} decoded={len(data)} markers={markers}', flush=True)
+        if data[4:8] != ZSTD_MAGIC:
+            break
+    return None if data is original else data
+
+
 def unsized(d, where):
     """HAL's .cmp container (Kirby and the Forgotten Land): a u32 decompressed size, then one zstd or LZ4 frame. → the decompressed bytes.
     A file only looks like one when its frame header gives a size other than the prefix (Tears of the Kingdom's *.quad files: a hash, then a zstd frame of its own size):
@@ -2488,12 +2543,13 @@ def scan_file(args):
     d = unzs(path) if head[:4] == ZSTD_MAGIC else read_whole(path)   # by the magic: Paper Mario: The Thousand-Year Door names its zstd files .zst (8,726, its shaders among them)
     if head[4:5] == b'\x78' and path.endswith('.gz') and (z := gust_gz(d)) is not None: d = z   # Gust's chunked zlib, before the shader prefilter
     if head[:2] == b'\x1f\x8b' and (z := gunzip(d)) is not None: d = z   # a whole-file gzip stream (gunzip), before the shader prefilter
-    # ALIEN C24: observe the original wrapper before the generic size-prefix reader.
-    # No change to extraction or validation; diagnostics are restricted to Cricket 24.
+    # ALIEN C24 V3: only accept structurally validated compressed-length wrappers.
+    recovered = None
     if GAME.id.upper() == '010026501B4C6000' and head[4:8] == ZSTD_MAGIC:
-        import alien_cricket24_probe
-        alien_cricket24_probe.log_sample(d, '/' + rel)
-    if head[:4] != ZSTD_MAGIC and head[4:8] in (ZSTD_MAGIC, LZ4_FRAME_MAGIC) and not isinstance(d, mmap.mmap): d = unsized(d, '/' + rel)   # a size-prefixed frame (unsized): Kirby and the Forgotten Land keeps its BNSH in 7,201 .cmp files; read raw, the split found 121 of its 27,297 shaders (a mapped file is not copied for it)
+        recovered = c24_recover(d, '/' + rel)
+    if recovered is not None:
+        d = recovered
+    elif head[:4] != ZSTD_MAGIC and head[4:8] in (ZSTD_MAGIC, LZ4_FRAME_MAGIC) and not isinstance(d, mmap.mmap): d = unsized(d, '/' + rel)   # a size-prefixed frame (unsized): Kirby and the Forgotten Land keeps its BNSH in 7,201 .cmp files; read raw, the split found 121 of its 27,297 shaders (a mapped file is not copied for it)
     if d[:4] == b'Yaz0': d = yaz0(d)
     if d[:8] == DBX:   # whole-file DrinkBox SHADERS container (also after decompression)
         found += dbx_shaders(d, '/' + rel)
