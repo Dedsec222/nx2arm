@@ -115,6 +115,13 @@ def main():
     # Add bounded diagnostic logs for pending and failed pipeline draws.
     pipes=replace(pipes,"if (p == PIPE_PENDING) return VK_NULL_HANDLE;",
         """if (p == PIPE_PENDING) { static int n; if (n++ < 8) VKLOG("[ALIEN-C24-V3.3] graphics pipeline pending: %016llx %016llx", (unsigned long long)k->key[0], (unsigned long long)k->key[1]); return VK_NULL_HANDLE; }""")
+    # The heavy 600-frame window spends 6.69 ms/frame in pipeline keys,
+    # with 314 distinct pipelines already exceeding the 256-slot front cache.
+    # Increase the direct-mapped memo to 2048 entries (~2 MiB), preserving
+    # the full-key comparison and the locked authoritative map on misses.
+    fast_pipes=replace(pipes,"calloc(256, sizeof *fc)","calloc(2048, sizeof *fc)")
+    fast_pipes=replace(fast_pipes,"* 0x9E3779B97F4A7C15ull) >> 56);","* 0x9E3779B97F4A7C15ull) >> 53);")
+    assert "memcmp(k, &fc[fi].k, sizeof *k)" in fast_pipes
     for perf in (False,True):
         assert all(k in keys for k,v in defaults(perf))
         helper=make_helper(perf)
@@ -125,7 +132,7 @@ def main():
         front=replace(front,'snprintf(p, sizeof p, "%s/env.txt", g_root); env_file(p);',
             'snprintf(p, sizeof p, "%s/env.txt", g_root); env_file(p);\n    alien_c24_v33_defaults();')
         files=dict(base_files)
-        files.update({"overlay/"+FRONT:front.encode(),"overlay/"+XFB:xfb.encode(),"overlay/"+PIPES:pipes.encode()})
+        files.update({"overlay/"+FRONT:front.encode(),"overlay/"+XFB:xfb.encode(),"overlay/"+PIPES:(fast_pipes if perf else pipes).encode()})
         name="Performance" if perf else "Graphics"
         manifest=dict(base_manifest)
         manifest.update(title="ALIEN Cricket 24 V3.3 - "+name,
